@@ -64,30 +64,33 @@ final class NotificationManager implements NotificationManagerInterface
                 return false;
             }
 
+            // Apply custom message from matching rule metadata if available
+            $customizedNotification = $this->applyCustomMessage($notification);
+
             // Process template if available
-            if ($this->templateService && $notification->template) {
-                $renderedMessage = $this->templateService->render($notification);
-                $notification = new NotificationDTO(
-                    id: $notification->id,
-                    channel: $notification->channel,
-                    recipient: $notification->recipient,
+            if ($this->templateService && $customizedNotification->template) {
+                $renderedMessage = $this->templateService->render($customizedNotification);
+                $customizedNotification = new NotificationDTO(
+                    id: $customizedNotification->id,
+                    channel: $customizedNotification->channel,
+                    recipient: $customizedNotification->recipient,
                     message: $renderedMessage,
-                    subject: $notification->subject,
-                    priority: $notification->priority,
-                    tags: $notification->tags,
-                    metadata: $notification->metadata,
-                    template: $notification->template,
-                    templateData: $notification->templateData
+                    subject: $customizedNotification->subject,
+                    priority: $customizedNotification->priority,
+                    tags: $customizedNotification->tags,
+                    metadata: $customizedNotification->metadata,
+                    template: $customizedNotification->template,
+                    templateData: $customizedNotification->templateData
                 );
             }
 
-            $cost = $this->calculateCost($notification);
-            $this->recordUsage($notification, $cost);
+            $cost = $this->calculateCost($customizedNotification);
+            $this->recordUsage($customizedNotification, $cost);
 
-            $result = $channel->send($notification);
+            $result = $channel->send($customizedNotification);
 
             $this->logActivity(
-                $notification,
+                $customizedNotification,
                 $result ? 'sent' : 'failed',
                 $result ? 'Successfully sent' : 'Failed to send'
             );
@@ -154,18 +157,30 @@ final class NotificationManager implements NotificationManagerInterface
             return 0.0;
         }
 
+        // Check if any rule defines a custom cost per message
+        $rules = ! empty($notification->rules) ? $notification->rules : NotificationRule::where('channel', $notification->channel)
+            ->where('is_active', true)
+            ->get();
+
         $baseCost = $channel->getCostPerMessage();
 
-        // Apply priority multiplier
-        $priorityMultiplier = match ($notification->priority) {
-            1 => 1.0,
-            2 => 1.5,
-            3 => 2.0,
-            default => 1.0,
-        };
+        // Use custom cost from rule if available
+        foreach ($rules as $rule) {
+            if ($rule->cost_per_message !== null) {
+                $baseCost = $rule->cost_per_message;
+                break; // Use the first rule with custom cost
+            }
+        }
 
-        // Apply length multiplier for long messages
-        $lengthMultiplier = strlen($notification->message) > 160 ? 1.2 : 1.0;
+        $priorityMultipliers = config('notify-manager.monetization.priority_multipliers', [1 => 1.0, 2 => 1.5, 3 => 2.0]);
+
+        $priorityMultiplier = $priorityMultipliers[$notification->priority] ?? 1.0;
+
+        $lengthThreshold = config('notify-manager.monetization.length_multiplier_threshold', 160);
+
+        $lengthMultiplier = config('notify-manager.monetization.length_multiplier', 1.2);
+
+        $lengthMultiplier = strlen($notification->message) > $lengthThreshold ? $lengthMultiplier : 1.0;
 
         return $baseCost * $priorityMultiplier * $lengthMultiplier;
     }
@@ -278,6 +293,9 @@ final class NotificationManager implements NotificationManagerInterface
             'priority' => $notification->priority,
             'subject' => $notification->subject,
             'tags' => $notification->tags,
+            'created_at' => now(),
+            'current_date' => now()->startOfDay(),
+            'current_time' => now(),
             default => $notification->metadata[$field] ?? null,
         };
     }
@@ -295,6 +313,10 @@ final class NotificationManager implements NotificationManagerInterface
             'not_contains' => ! str_contains(implode(', ', (array) $left), (string) $right),
             'in' => in_array($left, (array) $right),
             'not_in' => ! in_array($left, (array) $right),
+            'date_is' => $this->compareDateCondition($left, $right),
+            'date_before' => $this->compareDateCondition($left, $right, '<'),
+            'date_after' => $this->compareDateCondition($left, $right, '>'),
+            'date_between' => $this->compareDateBetween($left, $right),
             default => false,
         };
     }
@@ -319,5 +341,196 @@ final class NotificationManager implements NotificationManagerInterface
                 'error' => $e->getMessage(),
             ]);
         }
+    }
+
+    /**
+     * Compare date conditions with support for D+N and D-N formats
+     */
+    private function compareDateCondition(mixed $left, mixed $right, string $operator = '='): bool
+    {
+        try {
+            $leftDate = $this->parseDate($left);
+            $rightDate = $this->parseDate($right);
+
+            if (! $leftDate || ! $rightDate) {
+                return false;
+            }
+
+            return match ($operator) {
+                '=' => $leftDate->isSameDay($rightDate),
+                '<' => $leftDate->isBefore($rightDate),
+                '>' => $leftDate->isAfter($rightDate),
+                default => false,
+            };
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * Compare if date is between two dates
+     */
+    private function compareDateBetween(mixed $date, array $range): bool
+    {
+        if (count($range) !== 2) {
+            return false;
+        }
+
+        try {
+            $checkDate = $this->parseDate($date);
+            $startDate = $this->parseDate($range[0]);
+            $endDate = $this->parseDate($range[1]);
+
+            if (! $checkDate || ! $startDate || ! $endDate) {
+                return false;
+            }
+
+            return $checkDate->between($startDate, $endDate);
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * Parse date with support for D+N and D-N formats
+     * Examples: D+1, D+5, D-2, 2025-01-01, today, tomorrow
+     */
+    private function parseDate(mixed $date): ?\Carbon\Carbon
+    {
+
+        try {
+            if ($date instanceof \Carbon\Carbon) {
+                return $date;
+            }
+
+            if ($date instanceof \DateTimeInterface) {
+                return \Carbon\Carbon::instance($date);
+            }
+
+            if (! is_string($date)) {
+                return null;
+            }
+
+            // Handle D+N and D-N formats
+            if (preg_match('/^D([+-])(\d+)$/', $date, $matches)) {
+                $operator = $matches[1];
+                $days = (int) $matches[2];
+
+                $baseDate = now()->startOfDay();
+
+                return $operator === '+'
+                    ? $baseDate->addDays($days)
+                    : $baseDate->subDays($days);
+            }
+
+            // Handle special keywords
+            $specialDates = [
+                'today' => now()->startOfDay(),
+                'tomorrow' => now()->addDay()->startOfDay(),
+                'yesterday' => now()->subDay()->startOfDay(),
+                'now' => now(),
+            ];
+
+            if (isset($specialDates[strtolower($date)])) {
+                return $specialDates[strtolower($date)];
+            }
+
+            return \Carbon\Carbon::parse($date);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * Apply custom message from matching rule metadata
+     */
+    private function applyCustomMessage(NotificationDTO $notification): NotificationDTO
+    {
+        $rules = ! empty($notification->rules) ? $notification->rules : NotificationRule::where('channel', $notification->channel)
+            ->where('is_active', true)
+            ->orderBy('priority', 'asc')
+            ->get();
+
+        foreach ($rules as $rule) {
+            // Check if this rule would apply to the notification
+            if ($this->wouldRuleApply($rule, $notification)) {
+                $ruleMetadata = is_array($rule->metadata) ? $rule->metadata : json_decode($rule->metadata, true) ?? [];
+
+                // Check for custom message in rule metadata
+                if (isset($ruleMetadata['custom_message']) && ! empty($ruleMetadata['custom_message'])) {
+                    $customMessage = $this->processMessageTemplate($ruleMetadata['custom_message'], $notification, $ruleMetadata);
+
+                    return new NotificationDTO(
+                        id: $notification->id,
+                        channel: $notification->channel,
+                        recipient: $notification->recipient,
+                        message: $customMessage,
+                        metadata: array_merge($notification->metadata, ['applied_rule' => $rule->name]),
+                        subject: $ruleMetadata['custom_subject'] ?? $notification->subject,
+                        scheduledAt: $notification->scheduledAt,
+                        priority: $notification->priority,
+                        tags: array_merge($notification->tags, $ruleMetadata['additional_tags'] ?? []),
+                        template: $notification->template,
+                        templateData: array_merge($notification->templateData, $ruleMetadata['template_data'] ?? []),
+                        rules: $notification->rules,
+                    );
+                }
+            }
+        }
+
+        return $notification;
+    }
+
+    /**
+     * Check if a rule would apply to a notification (without side effects)
+     */
+    private function wouldRuleApply(NotificationRule $rule, NotificationDTO $notification): bool
+    {
+        // Store current error state
+        $originalError = $this->rulesError;
+
+        // Test if rule would apply
+        $result = $this->evaluateRule($rule, $notification);
+
+        // Restore original error state
+        $this->rulesError = $originalError;
+
+        return $result;
+    }
+
+    /**
+     * Process message template with notification data and rule metadata
+     */
+    private function processMessageTemplate(string $messageTemplate, NotificationDTO $notification, array $ruleMetadata = []): string
+    {
+        $replacements = [
+            '{recipient}' => $notification->recipient,
+            '{original_message}' => $notification->message,
+            '{priority}' => $notification->priority,
+            '{subject}' => $notification->subject ?? '',
+            '{date}' => now()->format('Y-m-d'),
+            '{time}' => now()->format('H:i:s'),
+            '{datetime}' => now()->format('Y-m-d H:i:s'),
+            '{notification_id}' => $notification->id,
+        ];
+
+        // Add metadata values
+        foreach ($notification->metadata as $key => $value) {
+            $replacements['{'.$key.'}'] = is_string($value) ? $value : json_encode($value);
+        }
+
+        // Add rule metadata values
+        foreach ($ruleMetadata as $key => $value) {
+            if ($key !== 'custom_message' && $key !== 'custom_subject') {
+                $replacements['{rule_'.$key.'}'] = is_string($value) ? $value : json_encode($value);
+            }
+        }
+
+        // Add tags
+        if (! empty($notification->tags)) {
+            $replacements['{tags}'] = implode(', ', $notification->tags);
+        }
+
+        return str_replace(array_keys($replacements), array_values($replacements), $messageTemplate);
     }
 }

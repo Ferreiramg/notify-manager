@@ -108,4 +108,28 @@ return [
         'cache_enabled' => env('NOTIFY_MANAGER_TEMPLATE_CACHE', true),
         'cache_ttl' => env('NOTIFY_MANAGER_TEMPLATE_CACHE_TTL', 3600), // 1 hour
     ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Date Condition Operators
+    |--------------------------------------------------------------------------
+    |
+    | Supported operators for date conditions in notification rules:
+    | - date_is: Check if date equals the specified value
+    | - date_before: Check if date is before the specified value
+    | - date_after: Check if date is after the specified value
+    | - date_between: Check if date is between two values (array)
+    |
+    | Supported date formats:
+    | - D+N: N days after today (e.g., D+1, D+5, D+10)
+    | - D-N: N days before today (e.g., D-1, D-2, D-7)
+    | - Special keywords: today, tomorrow, yesterday, now
+    | - Standard date formats: 2025-01-01, 2025-12-31 10:30:00
+    |
+    | Examples:
+    | ['field' => 'current_date', 'operator' => 'date_before', 'value' => 'D+2']
+    | ['field' => 'created_at', 'operator' => 'date_after', 'value' => 'D-1']
+    | ['field' => 'current_date', 'operator' => 'date_between', 'value' => ['D-5', 'D+5']]
+    |
+    */
 ];

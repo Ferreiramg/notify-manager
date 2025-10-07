@@ -21,6 +21,7 @@ readonly class NotificationRuleDTO
         public array $allowedHours = [],
         public int $priority = 1,
         public array $metadata = [],
+        public ?float $costPerMessage = null,
     ) {}
 
     public static function create(
@@ -42,6 +43,7 @@ readonly class NotificationRuleDTO
             allowedHours: $options['allowed_hours'] ?? [],
             priority: $options['priority'] ?? 1,
             metadata: $options['metadata'] ?? [],
+            costPerMessage: $options['cost_per_message'] ?? null,
         );
     }
 
@@ -60,6 +62,7 @@ readonly class NotificationRuleDTO
             'allowed_hours' => $this->allowedHours,
             'priority' => $this->priority,
             'metadata' => $this->metadata,
+            'cost_per_message' => $this->costPerMessage,
         ];
     }
 }

@@ -15,6 +15,8 @@ Um poderoso pacote Laravel para gerenciar notificações com regras de envio, lo
 
 - 🚀 **Suporte Multi-Canal**: Envie notificações através de Email, Telegram, Slack, WhatsApp e canais personalizados
 - 📋 **Envio Baseado em Regras**: Configure regras sofisticadas para controlar quando e como as notificações são enviadas
+- ✨ **Mensagens Personalizadas**: Use metadados das regras para criar mensagens personalizadas com placeholders dinâmicos
+- 📅 **Regras D+N e D-N**: Crie regras baseadas em datas relativas (D+3 para futuro, D-7 para passado) com mensagens específicas
 - 🎨 **Sistema de Templates**: Use templates Blade para personalizar mensagens com cache automático
 - ⚡ **Processamento Assíncrono**: Envie notificações via fila com suporte a agendamento
 - 📊 **Log Abrangente**: Rastreie todas as atividades de notificação com logs detalhados
@@ -587,6 +589,138 @@ $notification = NotificationDTO::create(
 - ✅ Sobrescrevem regras globais quando necessário
 - ✅ Permitem lógica de negócio mais dinâmica
 
+### Mensagens Personalizadas com Metadados
+
+O NotifyManager suporta mensagens personalizadas através dos metadados das regras. Quando uma regra é aplicada, você pode substituir a mensagem original por uma versão customizada.
+
+#### Configurando Mensagens Personalizadas
+
+```php
+use NotifyManager\DTOs\NotificationRuleDTO;
+
+// Regra para notificações urgentes com mensagem personalizada
+$urgentRule = NotificationRuleDTO::create(
+    name: 'Urgent Notifications',
+    channel: 'telegram',
+    conditions: [
+        ['field' => 'priority', 'operator' => '>=', 'value' => 3],
+        ['field' => 'urgency_date', 'operator' => '=', 'value' => 'D+0'] // Hoje
+    ],
+    options: [
+        'metadata' => [
+            'custom_message' => '🚨 URGENTE: {original_message}\n\n⏰ Data: {date}\n👤 Para: {recipient}\n📧 ID: {notification_id}',
+            'custom_subject' => '🚨 ALERTA URGENTE - {subject}',
+            'additional_tags' => ['urgent', 'today'],
+            'notification_type' => 'urgent_today'
+        ]
+    ]
+);
+```
+
+#### Placeholders Disponíveis
+
+**Placeholders da Notificação:**
+- `{recipient}` - Destinatário da notificação
+- `{original_message}` - Mensagem original
+- `{priority}` - Prioridade da notificação
+- `{subject}` - Assunto da notificação
+- `{notification_id}` - ID único da notificação
+- `{tags}` - Tags da notificação (separadas por vírgula)
+
+**Placeholders de Data/Hora:**
+- `{date}` - Data atual (YYYY-MM-DD)
+- `{time}` - Hora atual (HH:mm:ss)
+- `{datetime}` - Data e hora completa
+
+**Placeholders dos Metadados:**
+- `{field_name}` - Qualquer campo dos metadados da notificação
+- `{rule_field_name}` - Qualquer campo dos metadados da regra (prefixo `rule_`)
+
+#### Exemplo com Regras D+N e D-N
+
+```php
+// Regra para lembretes futuros (D+3)
+$reminderRule = NotificationRuleDTO::create(
+    name: 'Future Reminder D+3',
+    channel: 'email',
+    conditions: [
+        ['field' => 'type', 'operator' => '=', 'value' => 'reminder'],
+        ['field' => 'reminder_date', 'operator' => '=', 'value' => 'D+3']
+    ],
+    options: [
+        'metadata' => [
+            'custom_message' => '📅 EM 3 DIAS ({date}): {original_message}\n\n💡 Prepare-se: {preparation_notes}',
+            'custom_subject' => '📅 Lembrete - {subject}',
+            'reminder_type' => 'future_planning'
+        ]
+    ]
+);
+
+// Regra para follow-ups passados (D-7)
+$followUpRule = NotificationRuleDTO::create(
+    name: 'Follow-up D-7',
+    channel: 'slack',
+    conditions: [
+        ['field' => 'type', 'operator' => '=', 'value' => 'follow_up'],
+        ['field' => 'reference_date', 'operator' => '=', 'value' => 'D-7']
+    ],
+    options: [
+        'metadata' => [
+            'custom_message' => '🔄 HÁ 7 DIAS ({date}): {original_message}\n\n📊 Status: {current_status}\n⏱️ Tempo decorrido: 7 dias',
+            'custom_subject' => '🔄 Follow-up - {subject}',
+            'follow_up_type' => 'weekly_review'
+        ]
+    ]
+);
+```
+
+#### Uso com Notificações
+
+```php
+// Notificação que será personalizada pela regra
+$notification = NotificationDTO::create(
+    channel: 'telegram',
+    recipient: '@john_doe',
+    message: 'Sistema crítico fora do ar',
+    options: [
+        'priority' => 3,
+        'subject' => 'Falha Crítica',
+        'metadata' => [
+            'urgency_date' => 'D+0',
+            'system' => 'payment_gateway',
+            'severity' => 'critical'
+        ]
+    ]
+);
+
+// A mensagem será automaticamente personalizada
+NotifyManager::send($notification);
+
+// Resultado:
+// 🚨 URGENTE: Sistema crítico fora do ar
+// 
+// ⏰ Data: 2024-03-15
+// 👤 Para: @john_doe
+// 📧 ID: notification_abc123
+```
+
+#### Campos Especiais nos Metadados
+
+```php
+'metadata' => [
+    'custom_message' => 'Sua mensagem com {placeholders}',     // Obrigatório
+    'custom_subject' => 'Assunto customizado - {subject}',     // Opcional
+    'additional_tags' => ['urgent', 'custom'],                 // Opcional
+    'template_data' => ['key' => 'value'],                     // Opcional
+    // ... outros campos personalizados
+]
+```
+
+Para exemplos mais detalhados, consulte:
+- `examples/custom-messages-example.php`
+- `examples/date-based-rules-example.php`
+- `docs/CUSTOM_MESSAGES.md`
+
 #### NotificationRuleDTO
 ```php
 NotificationRuleDTO::create(
@@ -675,7 +809,7 @@ Damos as boas-vindas a contribuições! Por favor, veja [CONTRIBUTING.md](CONTRI
 
 ## Segurança
 
-Se você descobrir qualquer problema relacionado à segurança, por favor envie um email para security@notify-manager.com ao invés de usar o rastreador de issues.
+Se você descobrir qualquer problema relacionado à segurança, por favor envie um email para luis@lpdeveloper.com.br ao invés de usar o rastreador de issues.
 
 ## Licença
 

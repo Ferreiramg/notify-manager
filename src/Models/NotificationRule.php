@@ -24,6 +24,7 @@ class NotificationRule extends Model
         'allowed_hours',
         'priority',
         'metadata',
+        'cost_per_message',
     ];
 
     protected $casts = [
@@ -37,6 +38,7 @@ class NotificationRule extends Model
         'allowed_hours' => 'array',
         'priority' => 'integer',
         'metadata' => 'array',
+        'cost_per_message' => 'float',
     ];
 
     public function logs(): HasMany

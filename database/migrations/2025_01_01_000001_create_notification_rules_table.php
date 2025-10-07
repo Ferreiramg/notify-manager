@@ -22,6 +22,7 @@ return new class extends Migration
             $table->json('allowed_hours')->nullable();
             $table->integer('priority')->default(1);
             $table->json('metadata')->nullable();
+            $table->decimal('cost_per_message', 8, 4)->nullable()->comment('Custom cost per message for this rule');
             $table->timestamps();
 
             $table->index(['channel', 'is_active']);

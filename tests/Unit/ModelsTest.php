@@ -22,6 +22,7 @@ test('notification rule model has correct fillable attributes', function () {
         'allowed_hours',
         'priority',
         'metadata',
+        'cost_per_message',
     ];
 
     expect($rule->getFillable())->toBe($expectedFillable);
