@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace NotifyManager\Services;
 
+use Carbon\Carbon;
+use DateTimeInterface;
 use Illuminate\Support\Facades\Log;
 use NotifyManager\Contracts\NotificationChannelInterface;
 use NotifyManager\Contracts\NotificationManagerInterface;
@@ -65,29 +67,35 @@ final class NotificationManager implements NotificationManagerInterface
             }
 
             // Apply custom message from matching rule metadata if available
-            $customizedNotification = $this->applyCustomMessage($notification);
+            // $customizedNotification = $this->applyCustomMessage($notification);
 
-            // Process template if available
-            if ($this->templateService && $customizedNotification->template) {
-                $renderedMessage = $this->templateService->render($customizedNotification);
-                $customizedNotification = new NotificationDTO(
-                    id: $customizedNotification->id,
-                    channel: $customizedNotification->channel,
-                    recipient: $customizedNotification->recipient,
-                    message: $renderedMessage,
-                    subject: $customizedNotification->subject,
-                    priority: $customizedNotification->priority,
-                    tags: $customizedNotification->tags,
-                    metadata: $customizedNotification->metadata,
-                    template: $customizedNotification->template,
-                    templateData: $customizedNotification->templateData
-                );
-            }
+            $rule = current($notification->rules);
+            $customizedNotification = $notification;
+
+            $customMessage = $this->processMessageTemplate($rule->metadata->custom_message ?? $notification->message, $notification, $notification->metadata ?? []);
+
+            $customizedNotification = new NotificationDTO(
+                id: $customizedNotification->id,
+                channel: $customizedNotification->channel,
+                recipient: $customizedNotification->recipient,
+                message: $customMessage ?? $notification->message,
+                subject: $notification->subject,
+                priority: $customizedNotification->priority,
+                tags: $customizedNotification->tags,
+                metadata: $customizedNotification->metadata,
+                template: $customizedNotification->template,
+                templateData: $customizedNotification->templateData
+            );
 
             $cost = $this->calculateCost($customizedNotification);
+
             $this->recordUsage($customizedNotification, $cost);
 
             $result = $channel->send($customizedNotification);
+
+            $customizedNotification->metadata['message_id'] = $channel->messageId ?? null;
+
+            $customizedNotification->metadata['uuid'] = $channel->uuid ?? null;
 
             $this->logActivity(
                 $customizedNotification,
@@ -224,14 +232,14 @@ final class NotificationManager implements NotificationManagerInterface
         // Check allowed days
         if (! empty($rule->allowed_days) && ! in_array(now()->dayOfWeek, $rule->allowed_days)) {
 
-            $this->rulesError = "Today is not in the rule's allowed days. Pemitted days: ".implode(', ', $rule->allowed_days).'. Today is: '.now()->dayOfWeek.'.';
+            $this->rulesError = "Today is not in the rule's allowed days. Pemitted days: " . implode(', ', $rule->allowed_days) . '. Today is: ' . now()->dayOfWeek . '.';
 
             return false;
         }
 
         // Check allowed hours
         if (! empty($rule->allowed_hours) && ! in_array(now()->hour, $rule->allowed_hours)) {
-            $this->rulesError = "Current hour is not in the rule's allowed hours. Permitted hours: ".implode(', ', $rule->allowed_hours).'. Current hour is: '.now()->hour.'.';
+            $this->rulesError = "Current hour is not in the rule's allowed hours. Permitted hours: " . implode(', ', $rule->allowed_hours) . '. Current hour is: ' . now()->hour . '.';
 
             return false;
         }
@@ -244,7 +252,7 @@ final class NotificationManager implements NotificationManagerInterface
                 ->count();
 
             if ($todaySends >= $rule->max_sends_per_day) {
-                $this->rulesError = 'Daily send limit reached. Max allowed: '.$rule->max_sends_per_day.', sent today: '.$todaySends.'.';
+                $this->rulesError = 'Daily send limit reached. Max allowed: ' . $rule->max_sends_per_day . ', sent today: ' . $todaySends . '.';
 
                 return false;
             }
@@ -258,7 +266,7 @@ final class NotificationManager implements NotificationManagerInterface
                 ->count();
 
             if ($hourSends >= $rule->max_sends_per_hour) {
-                $this->rulesError = 'Hourly send limit reached. Max allowed: '.$rule->max_sends_per_hour.', sent in the last hour: '.$hourSends.'.';
+                $this->rulesError = 'Hourly send limit reached. Max allowed: ' . $rule->max_sends_per_hour . ', sent in the last hour: ' . $hourSends . '.';
 
                 return false;
             }
@@ -302,7 +310,7 @@ final class NotificationManager implements NotificationManagerInterface
 
     private function compareValues(mixed $left, string $operator, mixed $right): bool
     {
-        return match ($operator) {
+        return  match ($operator) {
             '=' => $left == $right,
             '!=' => $left != $right,
             '>' => $left > $right,
@@ -345,24 +353,42 @@ final class NotificationManager implements NotificationManagerInterface
 
     /**
      * Compare date conditions with support for D+N and D-N formats
+     * $left = data de vencimento (due_date)
+     * $right = regra D+N ou D-N
+     * Calcula: due_date + N dias (ou - N dias) e compara com hoje
      */
     private function compareDateCondition(mixed $left, mixed $right, string $operator = '='): bool
     {
         try {
-            $leftDate = $this->parseDate($left);
-            $rightDate = $this->parseDate($right);
-
-            if (! $leftDate || ! $rightDate) {
+            // Parse a data de vencimento (left)
+            $dueDate = clone $this->parseDate($left);
+            if (!$dueDate) {
                 return false;
             }
 
-            return match ($operator) {
-                '=' => $leftDate->isSameDay($rightDate),
-                '<' => $leftDate->isBefore($rightDate),
-                '>' => $leftDate->isAfter($rightDate),
-                default => false,
-            };
-        } catch (\Throwable) {
+            // Se right é D+N ou D-N, aplicar a operação na data de vencimento
+            if (is_string($right) && preg_match('/^D([+-])(\d+)$/', $right, $matches)) {
+                $operator_sign = $matches[1];
+                $days = (int) $matches[2];
+
+                if ($days === 0) {
+                    return now()->startOfDay() == $dueDate->startOfDay();
+                }
+
+                // Calcular a data alvo: due_date + N ou due_date - N
+                $targetDate = $operator_sign === '+'
+                    ? $dueDate->addDays($days)->startOfDay()
+                    : $dueDate->subDays($days)->startOfDay();
+
+                return $targetDate->equalTo(now()->startOfDay());
+            }
+        } catch (\Throwable $e) {
+            Log::error('Error comparing date condition', [
+                'left' => $left,
+                'right' => $right,
+                'operator' => $operator,
+                'error' => $e->getMessage(),
+            ]);
             return false;
         }
     }
@@ -370,16 +396,13 @@ final class NotificationManager implements NotificationManagerInterface
     /**
      * Compare if date is between two dates
      */
-    private function compareDateBetween(mixed $date, array $range): bool
+    private function compareDateBetween(mixed $date, string $daterule): bool
     {
-        if (count($range) !== 2) {
-            return false;
-        }
 
         try {
             $checkDate = $this->parseDate($date);
-            $startDate = $this->parseDate($range[0]);
-            $endDate = $this->parseDate($range[1]);
+            $startDate = $this->parseDate($daterule);
+            $endDate = $this->parseDate('now');
 
             if (! $checkDate || ! $startDate || ! $endDate) {
                 return false;
@@ -395,9 +418,8 @@ final class NotificationManager implements NotificationManagerInterface
      * Parse date with support for D+N and D-N formats
      * Examples: D+1, D+5, D-2, 2025-01-01, today, tomorrow
      */
-    private function parseDate(mixed $date): ?\Carbon\Carbon
+    private function parseDate(mixed $date, ?Carbon $baseDate = null): ?\Carbon\Carbon
     {
-
         try {
             if ($date instanceof \Carbon\Carbon) {
                 return $date;
@@ -411,16 +433,19 @@ final class NotificationManager implements NotificationManagerInterface
                 return null;
             }
 
+            // Set default base date if not provided
+            if ($baseDate === null) {
+                $baseDate = now()->startOfDay();
+            }
+
             // Handle D+N and D-N formats
             if (preg_match('/^D([+-])(\d+)$/', $date, $matches)) {
                 $operator = $matches[1];
                 $days = (int) $matches[2];
 
-                $baseDate = now()->startOfDay();
-
                 return $operator === '+'
-                    ? $baseDate->addDays($days)
-                    : $baseDate->subDays($days);
+                    ? $baseDate->copy()->addDays($days)
+                    : $baseDate->copy()->subDays($days);
             }
 
             // Handle special keywords
@@ -503,11 +528,13 @@ final class NotificationManager implements NotificationManagerInterface
      */
     private function processMessageTemplate(string $messageTemplate, NotificationDTO $notification, array $ruleMetadata = []): string
     {
+
+        $subject = $notification->metadata['{custom_subject}'] ?? $notification->subject ?? '';
         $replacements = [
             '{recipient}' => $notification->recipient,
             '{original_message}' => $notification->message,
             '{priority}' => $notification->priority,
-            '{subject}' => $notification->subject ?? '',
+            '{subject}' => trim($subject),
             '{date}' => now()->format('Y-m-d'),
             '{time}' => now()->format('H:i:s'),
             '{datetime}' => now()->format('Y-m-d H:i:s'),
@@ -516,13 +543,18 @@ final class NotificationManager implements NotificationManagerInterface
 
         // Add metadata values
         foreach ($notification->metadata as $key => $value) {
-            $replacements['{'.$key.'}'] = is_string($value) ? $value : json_encode($value);
+
+            if ($value instanceof DateTimeInterface) {
+                $replacements['{' . $key . '}'] =  $value->format('d/m/Y');
+            } else {
+                $replacements['{' . $key . '}'] = is_string($value) ? $value : json_encode($value);
+            }
         }
 
         // Add rule metadata values
         foreach ($ruleMetadata as $key => $value) {
             if ($key !== 'custom_message' && $key !== 'custom_subject') {
-                $replacements['{rule_'.$key.'}'] = is_string($value) ? $value : json_encode($value);
+                $replacements['{rule_' . $key . '}'] = is_string($value) ? $value : json_encode($value);
             }
         }
 
