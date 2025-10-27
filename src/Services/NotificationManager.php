@@ -232,14 +232,14 @@ final class NotificationManager implements NotificationManagerInterface
         // Check allowed days
         if (! empty($rule->allowed_days) && ! in_array(now()->dayOfWeek, $rule->allowed_days)) {
 
-            $this->rulesError = "Today is not in the rule's allowed days. Pemitted days: " . implode(', ', $rule->allowed_days) . '. Today is: ' . now()->dayOfWeek . '.';
+            $this->rulesError = "Today is not in the rule's allowed days. Pemitted days: ".implode(', ', $rule->allowed_days).'. Today is: '.now()->dayOfWeek.'.';
 
             return false;
         }
 
         // Check allowed hours
         if (! empty($rule->allowed_hours) && ! in_array(now()->hour, $rule->allowed_hours)) {
-            $this->rulesError = "Current hour is not in the rule's allowed hours. Permitted hours: " . implode(', ', $rule->allowed_hours) . '. Current hour is: ' . now()->hour . '.';
+            $this->rulesError = "Current hour is not in the rule's allowed hours. Permitted hours: ".implode(', ', $rule->allowed_hours).'. Current hour is: '.now()->hour.'.';
 
             return false;
         }
@@ -252,7 +252,7 @@ final class NotificationManager implements NotificationManagerInterface
                 ->count();
 
             if ($todaySends >= $rule->max_sends_per_day) {
-                $this->rulesError = 'Daily send limit reached. Max allowed: ' . $rule->max_sends_per_day . ', sent today: ' . $todaySends . '.';
+                $this->rulesError = 'Daily send limit reached. Max allowed: '.$rule->max_sends_per_day.', sent today: '.$todaySends.'.';
 
                 return false;
             }
@@ -266,7 +266,7 @@ final class NotificationManager implements NotificationManagerInterface
                 ->count();
 
             if ($hourSends >= $rule->max_sends_per_hour) {
-                $this->rulesError = 'Hourly send limit reached. Max allowed: ' . $rule->max_sends_per_hour . ', sent in the last hour: ' . $hourSends . '.';
+                $this->rulesError = 'Hourly send limit reached. Max allowed: '.$rule->max_sends_per_hour.', sent in the last hour: '.$hourSends.'.';
 
                 return false;
             }
@@ -310,7 +310,7 @@ final class NotificationManager implements NotificationManagerInterface
 
     private function compareValues(mixed $left, string $operator, mixed $right): bool
     {
-        return  match ($operator) {
+        return match ($operator) {
             '=' => $left == $right,
             '!=' => $left != $right,
             '>' => $left > $right,
@@ -362,7 +362,7 @@ final class NotificationManager implements NotificationManagerInterface
         try {
             // Parse a data de vencimento (left)
             $dueDate = clone $this->parseDate($left);
-            if (!$dueDate) {
+            if (! $dueDate) {
                 return false;
             }
 
@@ -389,6 +389,7 @@ final class NotificationManager implements NotificationManagerInterface
                 'operator' => $operator,
                 'error' => $e->getMessage(),
             ]);
+
             return false;
         }
     }
@@ -545,16 +546,16 @@ final class NotificationManager implements NotificationManagerInterface
         foreach ($notification->metadata as $key => $value) {
 
             if ($value instanceof DateTimeInterface) {
-                $replacements['{' . $key . '}'] =  $value->format('d/m/Y');
+                $replacements['{'.$key.'}'] = $value->format('d/m/Y');
             } else {
-                $replacements['{' . $key . '}'] = is_string($value) ? $value : json_encode($value);
+                $replacements['{'.$key.'}'] = is_string($value) ? $value : json_encode($value);
             }
         }
 
         // Add rule metadata values
         foreach ($ruleMetadata as $key => $value) {
             if ($key !== 'custom_message' && $key !== 'custom_subject') {
-                $replacements['{rule_' . $key . '}'] = is_string($value) ? $value : json_encode($value);
+                $replacements['{rule_'.$key.'}'] = is_string($value) ? $value : json_encode($value);
             }
         }
 
