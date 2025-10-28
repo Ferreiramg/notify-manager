@@ -93,9 +93,24 @@ final class NotificationManager implements NotificationManagerInterface
 
             $result = $channel->send($customizedNotification);
 
-            $customizedNotification->metadata['message_id'] = $channel->messageId ?? null;
-
-            $customizedNotification->metadata['uuid'] = $channel->uuid ?? null;
+            $updatedMetadata = array_merge($customizedNotification->metadata ?? [], [
+                'message_id' => $channel->messageId ?? null,
+                'uuid' => $channel->uuid ?? null,
+            ]);
+            
+            // Update metadata with message_id and uuid without modifying readonly property
+            $customizedNotification = new NotificationDTO(
+                id: $customizedNotification->id,
+                channel: $customizedNotification->channel,
+                recipient: $customizedNotification->recipient,
+                message: $customizedNotification->message,
+                subject: $customizedNotification->subject,
+                priority: $customizedNotification->priority,
+                tags: $customizedNotification->tags,
+                metadata: $updatedMetadata,
+                template: $customizedNotification->template,
+                templateData: $customizedNotification->templateData
+            );
 
             $this->logActivity(
                 $customizedNotification,
